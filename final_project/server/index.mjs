@@ -9,6 +9,8 @@ import {summarizeCounties,countyRule} from '../shared/air-quality.mjs';
 import {CHAT_INTENT_VERSION} from '../shared/message-intent.mjs';
 import {checkConnection} from './connections.mjs';
 import {getWeeklyWeather} from './weekly-weather.mjs';
+import {compressStatic,preferredEncoding} from './static-compression.mjs';
+const compressedAssets=new Map();
 const root=resolve(fileURLToPath(new URL('../dist/',import.meta.url)));
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -45,7 +47,7 @@ const server=http.createServer(async(req,res)=>{
   const path=resolve(root,'.'+decodeURIComponent(url.pathname));if(path!==root&&!path.startsWith(root+sep))return json({error:'無效路徑'},403);
   const target=extname(path)?path:resolve(root,'index.html');
   if(extname(target)==='.html')res.setHeader('Cache-Control','no-store');
-  try{const body=await readFile(target);res.writeHead(200,{'content-type':({'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.geojson':'application/geo+json; charset=utf-8','.json':'application/json; charset=utf-8'})[extname(target)]||'application/octet-stream'});res.end(body);}catch{json({error:'請先執行 npm run build，或使用 npm run dev 開發模式。'},404);}
+  try{let body=await readFile(target);if(extname(target)==='.geojson'){res.setHeader('Vary','Accept-Encoding');res.setHeader('Cache-Control','public, max-age=3600');const encoding=preferredEncoding(req.headers['accept-encoding']);if(encoding){const key=target+':'+encoding;if(!compressedAssets.has(key))compressedAssets.set(key,compressStatic(body,encoding));try{body=await compressedAssets.get(key);}catch(e){compressedAssets.delete(key);throw e;}res.setHeader('Content-Encoding',encoding);}}res.writeHead(200,{'content-type':({'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.geojson':'application/geo+json; charset=utf-8','.json':'application/json; charset=utf-8'})[extname(target)]||'application/octet-stream'});res.end(body);}catch{json({error:'請先執行 npm run build，或使用 npm run dev 開發模式。'},404);}
  }catch(e){json({error:e.message?.includes('MOENV')||e.message?.startsWith('環境部')?e.message:'資料服務暫時無法使用，請檢查連線與設定後重試。'},503);}
 });
 // 本機只開放 127.0.0.1；雲端平台（Render 會設定 RENDER）需監聽 0.0.0.0 才能從外部連入，也可用 HOST 覆寫。

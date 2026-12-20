@@ -6,6 +6,8 @@ import {useSpeech} from './speech';
 import type {County,Profile,Result,Station} from './types';
 import {CHAT_INTENT_VERSION} from '../shared/message-intent.mjs';
 import './experience.css';
+import {useAppPage,savedCounty} from './navigation';
+import './app-shell.css';
 import {RunningSlotsPanel} from './RunningSlotsPanel';
 const Research=lazy(()=>import('./ResearchApp').then(m=>({default:m.App})));
 const EvidenceChart=lazy(()=>import('./EvidenceChart'));
@@ -115,7 +117,8 @@ function Advisor({profile,onProfile,mode,provider,conversation,setConversation,o
  </section></main>;
 }
 export function App(){
- const [page,setPage]=useState<'weather'|'map'|'advisor'|'research'>('weather'),[mode,setMode]=useState('live'),[geo,setGeo]=useState<any>(null),[geoError,setGeoError]=useState(''),[counties,setCounties]=useState<County[]>(()=>summarizeCounties([])),[selected,setSelected]=useState<string|null>(null),[profile,setProfile]=useState<Profile>({}),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(false),[error,setError]=useState(''),[fetchedAt,setFetchedAt]=useState(''),[settings,setSettings]=useState(false),[provider,setProvider]=useState(()=>{try{const saved=localStorage.getItem('airwise-provider');return saved&&['rules','gemini','ollama'].includes(saved)?saved:'rules';}catch{return 'rules';}}),[status,setStatus]=useState<any>({});
+ const [page,setPage]=useAppPage();
+ const [mode,setMode]=useState('live'),[geo,setGeo]=useState<any>(null),[geoError,setGeoError]=useState(''),[counties,setCounties]=useState<County[]>(()=>summarizeCounties([])),[selected,setSelected]=useState<string|null>(savedCounty),[profile,setProfile]=useState<Profile>(()=>({county:savedCounty()})),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(false),[error,setError]=useState(''),[fetchedAt,setFetchedAt]=useState(''),[settings,setSettings]=useState(false),[provider,setProvider]=useState(()=>{try{const saved=localStorage.getItem('airwise-provider');return saved&&['rules','gemini','ollama'].includes(saved)?saved:'rules';}catch{return 'rules';}}),[status,setStatus]=useState<any>({});
  const [selectedTile,setSelectedTile]=useState<string|undefined>();
  const [conversation,setConversation]=useState<Conversation>([]);
  const [connections,setConnections]=useState<Record<string,{status:string;message:string;checkedAt?:string}>>({});
@@ -123,7 +126,8 @@ export function App(){
  useEffect(()=>{setConversation([]);},[mode]);
  async function testConnection(service:string){setConnections(v=>({...v,[service]:{status:'checking',message:'正在測試…'}}));try{const result=await api('connections?service='+service,{method:'POST'});setConnections(v=>({...v,[service]:result}));}catch{setConnections(v=>({...v,[service]:{status:'error',message:'無法連線至本機資料服務'}}));}}
 
- useEffect(()=>{let active=true;fetch('/geo/taiwan-counties.geojson').then(r=>{if(!r.ok)throw Error();return r.json();}).then(g=>{if(g.type!=='FeatureCollection'||g.features.length!==22)throw Error();if(active)setGeo(g);}).catch(()=>{if(active)setGeoError('行政區地圖載入失敗，可使用縣市選單查看資料。');});return()=>{active=false;};},[]);
+ useEffect(()=>{if(page!=='map'||geo)return;let active=true;const abort=new AbortController();setGeoError('');fetch('/geo/taiwan-counties.geojson',{signal:abort.signal}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(g=>{if(g.type!=='FeatureCollection'||g.features.length!==22)throw Error();if(active)setGeo(g);}).catch(()=>{if(active)setGeoError('行政區地圖載入失敗，可使用縣市選單查看資料。');});return()=>{active=false;abort.abort();};},[page,geo]);
+ useEffect(()=>{if(selected&&selectedTile!=='dongsha'&&selectedTile!=='nansha')try{localStorage.setItem('airwise-county',selected);}catch{}},[selected,selectedTile]);
  useEffect(()=>{api('status').then(setStatus).catch(()=>{});},[settings]);
  useEffect(()=>{const abort=new AbortController();setLoading(true);setError('');setCounties(summarizeCounties([],{mode}));setFetchedAt('');api('counties?mode='+mode,{signal:abort.signal}).then(b=>{if(!abort.signal.aborted){setCounties(b.counties);setFetchedAt(b.generatedAt);}}).catch(e=>{if(!abort.signal.aborted)setError((e as Error).message);}).finally(()=>{if(!abort.signal.aborted)setLoading(false);});return()=>abort.abort();},[mode,refresh]);
  useEffect(()=>{const timer=setInterval(()=>setRefresh(n=>n+1),5*60*1000);return()=>clearInterval(timer);},[]);
