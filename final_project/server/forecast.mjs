@@ -18,7 +18,8 @@ export function selectAirForecast(rows,profile,now=Date.now()){
  if(!candidates.length)return missing;
  // Do not mix periods from different forecast bulletins.
  const latest=Math.max(...candidates.map(r=>observationTime(r.publishedAt)));
- const periods=[...new Map(candidates.filter(r=>observationTime(r.publishedAt)===latest).map(r=>[r.period,{...r,grade:aqiGrade(r.aqi)}])).values()];
+ const periodOrder={'上午':0,'下午':1,'全日':2,'整日':2};
+ const periods=[...new Map(candidates.filter(r=>observationTime(r.publishedAt)===latest).map(r=>[r.period,{...r,grade:aqiGrade(r.aqi)}])).values()].sort((a,b)=>(periodOrder[a.period]??3)-(periodOrder[b.period]??3));
  const wanted=/早上|上午/.test(profile.timeDetail||'')?'上午':/下午/.test(profile.timeDetail||'')?'下午':null;
  const selected=(wanted&&periods.find(p=>p.period===wanted))||periods.find(p=>/全日|整日/.test(p.period));
  if(!selected)return {...missing,message:'目前預報沒有指定日期的全日或對應時段資料。'};

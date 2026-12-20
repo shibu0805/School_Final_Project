@@ -5,6 +5,46 @@ import {App} from '../src/Experience';
 import {countyNames,summarizeCounties} from '../shared/air-quality.mjs';
 import {readFileSync} from 'node:fs';
 import {unrecognizedMessage,CHAT_INTENT_VERSION} from '../shared/message-intent.mjs';
+import {RunningSlotsPanel} from '../src/RunningSlotsPanel';
+
+test('跑步候選顯示臺灣時區、氣溫降雨與空品限制，不當作安全保證',()=>{
+ render(<RunningSlotsPanel aqi={130} comparison={{scope:'weather_only',status:'weather_candidates',date:'2026-12-19',message:'僅供天氣比較',method:'比較預報資料',limitation:'出發前確認即時 AQI。',source:'https://opendata.cwa.gov.tw/dataset/all/F-D0047-089',candidates:[{start:'2026-12-19T07:00:00.000Z',end:'2026-12-19T10:00:00.000Z',min:19,max:23,pop:0,description:'多雲'}]}}/>);
+ const panel=screen.getByRole('region',{name:'跑步天氣候選時段'});
+ expect(within(panel).getByText('15:00–18:00')).toBeTruthy();expect(panel.textContent).toContain('降雨機率 0%');
+ expect(within(panel).getByText('僅依天氣比較')).toBeTruthy();expect(panel.textContent).toContain('不代表建議現在外出跑步');expect(panel.textContent).toContain('即時 AQI');
+});
+test('天氣首頁呈現真實時段範圍、零降雨與空品，顧問沿用選定縣市',async()=>{
+ const original=vi.mocked(fetch).getMockImplementation()!;
+ const start=new Date(Date.now()-3600000).toISOString(),end=new Date(Date.now()+3600000).toISOString();
+ const days=Array.from({length:7},(_,i)=>({date:new Date(Date.now()+i*86400000).toISOString().slice(0,10),description:'多雲',min:21,max:26,pop:i===6?null:0,available:true}));
+ vi.mocked(fetch).mockImplementation(async(input:any,options:any)=>String(input).includes('/weather')?{ok:true,json:async()=>({status:'live',periods:[{start,end,description:'多雲',min:21,max:26,pop:0}],days})} as Response:original(input,options));
+ render(<App/>);fireEvent.change(screen.getByLabelText('天氣縣市'),{target:{value:'臺中市'}});
+ const hero=screen.getByRole('region',{name:'臺中市天氣總覽'});
+ await within(hero).findByText('21–26°');expect(hero.textContent).toContain('降雨 0%');
+ const air=screen.getByRole('region',{name:'臺中市空氣品質'});await within(air).findByText('68');
+ const week=screen.getByRole('region',{name:'一週每日預報'});expect(week.querySelectorAll('.wh-forecast-row')).toHaveLength(7);
+ expect(within(week).getByText('今天')).toBeTruthy();expect(week.textContent).not.toContain('至 ');
+ expect(week.querySelector('.wh-forecast-row:last-of-type')?.textContent).toContain('☂ —');
+ expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes('range=week'))).toBe(true);
+ fireEvent.click(screen.getByRole('button',{name:/問問 AI 顧問/}));
+ expect((screen.getByLabelText('顧問目前縣市') as HTMLSelectElement).value).toBe('臺中市');
+});
+test('天氣首頁換縣市忽略舊請求，缺值不呈現成零度或零降雨',async()=>{
+ const original=vi.mocked(fetch).getMockImplementation()!;let finish:any;
+ vi.mocked(fetch).mockImplementation(async(input:any,options:any)=>{
+  if(String(input).includes('/weather')){
+   if(decodeURIComponent(String(input)).includes('臺北市'))return new Promise<any>(resolve=>{finish=()=>resolve({ok:true,json:async()=>({status:'live',periods:[{start:new Date(Date.now()-3600000).toISOString(),end:new Date(Date.now()+3600000).toISOString(),description:'舊縣市天氣',min:12,max:16,pop:80}]})});});
+   return {ok:true,json:async()=>({status:'error',periods:[],message:'暫無預報'})} as Response;
+  }
+  return original(input,options);
+ });
+ render(<App/>);await waitFor(()=>expect(typeof finish).toBe('function'));
+ fireEvent.change(screen.getByLabelText('天氣縣市'),{target:{value:'臺中市'}});
+ await screen.findByText('暫無預報');await act(async()=>finish());
+ const hero=screen.getByRole('region',{name:'臺中市天氣總覽'});
+ expect(hero.textContent).not.toContain('0%');expect(hero.textContent).not.toContain('12–16');
+ expect(screen.queryByText('舊縣市天氣')).toBeNull();
+});
 const geo={type:'FeatureCollection',features:countyNames.map((name,i)=>({type:'Feature',properties:{COUNTYNAME:name},geometry:{type:'Polygon',coordinates:[[[120+i*.01,23],[120.1+i*.01,23],[120.1+i*.01,23.1],[120+i*.01,23.1],[120+i*.01,23]]]}}))};
 const station={id:'demo-0',name:'忠明',county:'臺中市',aqi:68,pm25:18.2,pm10:37,o3:32,no2:16,so2:2.1,co:.4,pollutant:'PM2.5',time:new Date().toISOString(),lat:24.15,lon:120.64,stale:false,mode:'live',source:'https://data.moenv.gov.tw/dataset/detail/aqx_p_432'};
 let requests:any[]=[];let offline=false;let recognition:any=null;let utterance:any=null;
@@ -116,7 +156,7 @@ test('縣市卡片顯示目前預報時段的溫度範圍、降雨機率與來�
  const original=vi.mocked(fetch).getMockImplementation()!;
  const start=new Date(Date.now()-3600000).toISOString(),end=new Date(Date.now()+3600000).toISOString();
  vi.mocked(fetch).mockImplementation(async(input:any,options:any)=>String(input).includes('/weather')?{ok:true,json:async()=>({status:'live',periods:[{start:new Date(Date.now()-86400000).toISOString(),end:start,description:'過期',min:10,max:15,pop:90},{start,end,description:'多雲',min:21,max:26,pop:0}]})} as Response:original(input,options));
- render(<App/>);fireEvent.click(await screen.findByRole('button',{name:/臺中市，縣市測站最高/}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));fireEvent.click(await screen.findByRole('button',{name:/臺中市，縣市測站最高/}));
  const card=screen.getByRole('region',{name:'臺中市空品資訊'}),weather=within(card).getByRole('region',{name:'臺中市天氣預報'});
  await within(weather).findByText('21–26');expect(weather.textContent).toContain('0 %');
  expect(weather.textContent).toContain('中央氣象署');expect(weather.textContent).toContain('預報時段');expect(weather.textContent).not.toContain('過期');
@@ -132,7 +172,7 @@ test('切換縣市時不顯示前一縣市晚到的天氣回覆',async()=>{
   }
   return original(input,options);
  });
- render(<App/>);fireEvent.click(await screen.findByRole('button',{name:/臺中市，縣市測站最高/}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));fireEvent.click(await screen.findByRole('button',{name:/臺中市，縣市測站最高/}));
  await waitFor(()=>expect(typeof finish).toBe('function'));
  fireEvent.click(screen.getByRole('button',{name:'新北市，暫無資料'}));
  const weather=screen.getByRole('region',{name:'新北市天氣預報'});await within(weather).findByText('28–32');
@@ -141,7 +181,7 @@ test('切換縣市時不顯示前一縣市晚到的天氣回覆',async()=>{
 test('天氣資料失敗時保留 AQI，不把缺值當成零度或零降雨',async()=>{
  const original=vi.mocked(fetch).getMockImplementation()!;
  vi.mocked(fetch).mockImplementation(async(input:any,options:any)=>String(input).includes('/weather')?{ok:true,json:async()=>({status:'error',periods:[],message:'氣象資料取得失敗'})} as Response:original(input,options));
- render(<App/>);fireEvent.click(await screen.findByRole('button',{name:/臺中市，縣市測站最高/}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));fireEvent.click(await screen.findByRole('button',{name:/臺中市，縣市測站最高/}));
  const weather=screen.getByRole('region',{name:'臺中市天氣預報'});await within(weather).findByText('氣象資料取得失敗');
  expect(weather.textContent).not.toContain('0 %');expect(weather.textContent).not.toContain('0 °C');
  expect(within(screen.getByRole('region',{name:'臺中市空品資訊'})).getByText('68',{selector:'strong'})).toBeTruthy();
@@ -185,7 +225,7 @@ test('東沙南沙不沿用高雄 AQI，並放大實際點擊的離島',async()=
  const original=vi.mocked(fetch).getMockImplementation()!;
  const realGeo=JSON.parse(readFileSync('public/geo/taiwan-counties.geojson','utf8'));
  vi.mocked(fetch).mockImplementation(async(input:any,options:any)=>String(input).endsWith('.geojson')?{ok:true,json:async()=>realGeo} as Response:original(input,options));
- render(<App/>);
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));
  const main=await screen.findByRole('button',{name:'高雄市，暫無資料'});
  for(const name of ['東沙群島','南沙太平島']){
   const island=screen.getByRole('button',{name:name+'，暫無資料'});
@@ -203,12 +243,12 @@ test('東沙南沙不沿用高雄 AQI，並放大實際點擊的離島',async()=
  expect(main.getAttribute('transform')).toContain('scale(1.6)');
 });
 test('顧問模型選擇可跨重新載入保存',async()=>{
- const first=render(<App/>);
+ const first=render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));
  fireEvent.click(screen.getByLabelText('資料與模型設定'));
  fireEvent.change(screen.getByLabelText('顧問模型'),{target:{value:'gemini'}});
  fireEvent.click(screen.getByText('儲存並返回'));
  expect(localStorage.getItem('airwise-provider')).toBe('gemini');first.unmount();
- render(<App/>);fireEvent.click(screen.getByLabelText('資料與模型設定'));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));fireEvent.click(screen.getByLabelText('資料與模型設定'));
  expect((screen.getByLabelText('顧問模型') as HTMLSelectElement).value).toBe('gemini');
 });
 test('金鑰已設定不代表連線成功，測試後才顯示結果',async()=>{
@@ -219,7 +259,7 @@ test('金鑰已設定不代表連線成功，測試後才顯示結果',async()=>
   if(url.includes('/connections'))return {ok:true,json:async()=>({status:'error',message:'額度不足或請求過於頻繁'})} as Response;
   return original(input,options);
  });
- render(<App/>);fireEvent.click(screen.getByLabelText('資料與模型設定'));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));fireEvent.click(screen.getByLabelText('資料與模型設定'));
  await screen.findAllByText('尚未測試連線');
  expect(screen.queryByText('連線成功')).toBeNull();
  fireEvent.click(screen.getByLabelText('測試 Gemini 連線'));
@@ -237,11 +277,11 @@ test('從顧問切回地圖再返回會保留對話，仍可延續追問',async(
  await waitFor(()=>expect(screen.getAllByRole('article',{name:'AI 評估結果'})).toHaveLength(2));
  expect(requests[1].profile.county).toBe('臺中市');
 });
-async function advisor(){render(<App/>);await screen.findByRole('group',{name:'臺灣 22 縣市空品互動地圖'});fireEvent.click(screen.getByRole('button',{name:'AI 語音顧問'}));}
-test('首頁顯示22縣市地圖與官方色階，主導覽只有兩頁',async()=>{render(<App/>);const map=await screen.findByRole('group',{name:'臺灣 22 縣市空品互動地圖'});expect(map.querySelectorAll('.county-shape').length).toBe(22);expect(screen.getByLabelText('環境部 AQI 分級圖例')).toBeTruthy();expect(within(screen.getByRole('navigation',{name:'主要導覽'})).getAllByRole('button').length).toBe(2);});
-test('Hover 顯示縣市，點擊後開啟卡片與唯一主要操作',async()=>{render(<App/>);const region=await screen.findByRole('button',{name:/臺中市，縣市測站最高/});fireEvent.mouseEnter(region);expect(screen.getByRole('status').textContent).toContain('臺中市');fireEvent.click(region);const card=screen.getByRole('region',{name:'臺中市空品資訊'});expect(within(card).getByText('68',{selector:'strong'})).toBeTruthy();expect(within(card).getAllByRole('button').length).toBe(1);fireEvent.click(within(card).getByRole('button',{name:'問問 AI 顧問'}));expect((screen.getByLabelText('顧問目前縣市') as HTMLSelectElement).value).toBe('臺中市');});
-test('無資料縣市灰色且清楚顯示暫無資料',async()=>{render(<App/>);const region=await screen.findByRole('button',{name:'金門縣，暫無資料'});expect(region.getAttribute('fill')).toBe('#c3ccd1');fireEvent.keyDown(region,{key:'Enter'});expect(within(screen.getByRole('region',{name:'金門縣空品資訊'})).getByText('暫無資料')).toBeTruthy();});
-test('官方 API 失敗不保留先前展示顏色',async()=>{render(<App/>);await screen.findByRole('button',{name:/臺中市，縣市測站最高/});offline=true;fireEvent.change(screen.getByLabelText('資料模式'),{target:{value:'demo'}});await screen.findByText('金鑰未設定');expect(screen.getByRole('button',{name:'臺中市，暫無資料'}).getAttribute('fill')).toBe('#c3ccd1');});
+async function advisor(){render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));await screen.findByRole('group',{name:'臺灣 22 縣市空品互動地圖'});fireEvent.click(screen.getByRole('button',{name:'AI 語音顧問'}));}
+test('首頁顯示22縣市地圖與官方色階，主導覽包含天氣地圖與顧問',async()=>{render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));const map=await screen.findByRole('group',{name:'臺灣 22 縣市空品互動地圖'});expect(map.querySelectorAll('.county-shape').length).toBe(22);expect(screen.getByLabelText('環境部 AQI 分級圖例')).toBeTruthy();expect(within(screen.getByRole('navigation',{name:'主要導覽'})).getAllByRole('button').length).toBe(3);});
+test('Hover 顯示縣市，點擊後開啟卡片與唯一主要操作',async()=>{render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));const region=await screen.findByRole('button',{name:/臺中市，縣市測站最高/});fireEvent.mouseEnter(region);expect(screen.getByRole('status').textContent).toContain('臺中市');fireEvent.click(region);const card=screen.getByRole('region',{name:'臺中市空品資訊'});expect(within(card).getByText('68',{selector:'strong'})).toBeTruthy();expect(within(card).getAllByRole('button').length).toBe(1);fireEvent.click(within(card).getByRole('button',{name:'問問 AI 顧問'}));expect((screen.getByLabelText('顧問目前縣市') as HTMLSelectElement).value).toBe('臺中市');});
+test('無資料縣市灰色且清楚顯示暫無資料',async()=>{render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));const region=await screen.findByRole('button',{name:'金門縣，暫無資料'});expect(region.getAttribute('fill')).toBe('#c3ccd1');fireEvent.keyDown(region,{key:'Enter'});expect(within(screen.getByRole('region',{name:'金門縣空品資訊'})).getByText('暫無資料')).toBeTruthy();});
+test('官方 API 失敗不保留先前展示顏色',async()=>{render(<App/>);fireEvent.click(screen.getByRole('button',{name:'全台空品地圖'}));await screen.findByRole('button',{name:/臺中市，縣市測站最高/});offline=true;fireEvent.change(screen.getByLabelText('資料模式'),{target:{value:'demo'}});await screen.findByText('金鑰未設定');expect(screen.getByRole('button',{name:'臺中市，暫無資料'}).getAttribute('fill')).toBe('#c3ccd1');});
 test('可直接進入顧問，沒有地點時自然詢問，不顯示個人資料表',async()=>{await advisor();expect((screen.getByLabelText('顧問目前縣市') as HTMLSelectElement).value).toBe('');fireEvent.change(screen.getByLabelText('輸入出門問題'),{target:{value:'適合出去跑步嗎？'}});fireEvent.click(screen.getByLabelText('送出問題'));await screen.findByText('你打算在哪個縣市活動呢？');expect(screen.queryByLabelText('使用者族群')).toBeNull();});
 test('簡潔分區回答與詳細分析預設收合；追問保留上下文',async()=>{await advisor();fireEvent.change(screen.getByLabelText('輸入出門問題'),{target:{value:'今天台中適合跑步嗎？'}});fireEvent.click(screen.getByLabelText('送出問題'));await screen.findByText('適合');expect(screen.getByText('目前狀況')).toBeTruthy();expect(screen.getByText('建議做法')).toBeTruthy();expect(screen.getByText('詳細分析').closest('details')?.open).toBe(false);fireEvent.change(screen.getByLabelText('輸入出門問題'),{target:{value:'那如果我是氣喘患者呢？'}});fireEvent.click(screen.getByLabelText('送出問題'));await waitFor(()=>expect(requests.length).toBe(2));expect(requests[1].profile.county).toBe('臺中市');expect(requests[1].profile.activity).toBe('跑步');expect(requests[1].profile.time).toBe('今天');});
 test('第二輪無法辨識時顯示補充提示，不再顯示另一張舊評估卡，之後仍可追問',async()=>{

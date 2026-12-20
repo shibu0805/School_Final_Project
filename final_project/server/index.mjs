@@ -8,6 +8,7 @@ import {guidelines} from './guidelines.mjs';
 import {summarizeCounties,countyRule} from '../shared/air-quality.mjs';
 import {CHAT_INTENT_VERSION} from '../shared/message-intent.mjs';
 import {checkConnection} from './connections.mjs';
+import {getWeeklyWeather} from './weekly-weather.mjs';
 const root=resolve(fileURLToPath(new URL('../dist/',import.meta.url)));
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -26,7 +27,7 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/api/stations')return json({stations:await getStations(mode)});
   if(url.pathname==='/api/counties')return json({counties:summarizeCounties(await getStations(mode),{mode}),rule:countyRule,generatedAt:new Date().toISOString(),mode});
   if(url.pathname==='/api/history')return json({history:get_historical_aqi(url.searchParams.get('station'),Math.min(72,Math.max(1,Number(url.searchParams.get('hours'))||24)),mode)});
-  if(url.pathname==='/api/weather')return json(await get_weather_forecast(url.searchParams.get('county')||'臺中市',mode));
+  if(url.pathname==='/api/weather')return json(await (url.searchParams.get('range')==='week'?getWeeklyWeather:get_weather_forecast)(url.searchParams.get('county')||'臺中市',mode));
   if(url.pathname==='/api/guidelines')return json({guidelines});
   if(url.pathname==='/api/runs')return json({runs:runs()});
   if(url.pathname==='/api/nearby'){const lat=Number(url.searchParams.get('lat')),lon=Number(url.searchParams.get('lon'));if(!url.searchParams.has('lat')||!url.searchParams.has('lon')||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return json({error:'經緯度無效'},400);return json({stations:find_nearest_stations({lat,lon},await getStations(mode))});}
