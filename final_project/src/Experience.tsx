@@ -1,4 +1,4 @@
-import React,{lazy,Suspense,useEffect,useRef,useState} from 'react';
+import React,{lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {aqiLevels,countyNames,countyRule,summarizeCounties,aqiGrade,observationTime} from '../shared/air-quality.mjs';
 import {TaiwanMap} from './TaiwanMap';
 import {WeatherHome} from './WeatherHome';
@@ -82,6 +82,7 @@ function Answer({result,onGemini}:{result:Result;onGemini?:()=>void}){
 type Conversation={question:string;result:Result}[];
 function Advisor({profile,onProfile,mode,provider,conversation,setConversation,onProvider}:{profile:Profile;onProfile:(p:Profile)=>void;mode:string;provider:string;conversation:Conversation;setConversation:React.Dispatch<React.SetStateAction<Conversation>>;onProvider:(provider:string)=>void}){
  const [question,setQuestion]=useState(''),[pendingQuestion,setPendingQuestion]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');const busyRef=useRef(false),controller=useRef<AbortController|null>(null),historyRef=useRef<HTMLDivElement|null>(null);const last=conversation.at(-1);
+ const latestTurnRef=useRef<HTMLDivElement|null>(null),previousTurnCount=useRef(0);
  const speech=useSpeech(text=>{setQuestion(text);void submit(text);});
  async function submit(text=question,chosenProvider=provider){if(!text.trim()||busyRef.current)return;
   // 本輪意圖由後端統一判斷，已開啟的介面不再以舊版前端規則擋下有效問題。
@@ -89,7 +90,15 @@ function Advisor({profile,onProfile,mode,provider,conversation,setConversation,o
   try{const result:Result=await api('chat',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,body:JSON.stringify({message:text,profile,mode,provider:chosenProvider,clientIntentVersion:CHAT_INTENT_VERSION})});if(abort.signal.aborted)return;onProfile(result.profile);setConversation(v=>[...v,{question:text,result}]);setQuestion('');}catch(e){if(!abort.signal.aborted)setError((e as Error).message);}finally{if(!abort.signal.aborted){setBusy(false);busyRef.current=false;}}
  }
  useEffect(()=>()=>{controller.current?.abort();},[]);
- useEffect(()=>{const history=historyRef.current;if(history)history.scrollTop=history.scrollHeight;},[conversation.length,busy]);
+ useLayoutEffect(()=>{
+  const history=historyRef.current;if(!history)return;
+  if(busy){history.scrollTop=history.scrollHeight;return;}
+  if(conversation.length>previousTurnCount.current&&latestTurnRef.current){
+   const turn=latestTurnRef.current;
+   history.scrollTop=Math.max(0,history.scrollTop+turn.getBoundingClientRect().top-history.getBoundingClientRect().top-16);
+  }else if(!conversation.length)history.scrollTop=0;
+  previousTurnCount.current=conversation.length;
+ },[conversation.length,busy]);
  function resetConversation(){controller.current?.abort();controller.current=null;busyRef.current=false;speech.reset();setBusy(false);setQuestion('');setPendingQuestion('');setError('');setConversation([]);onProfile(profile.county?{county:profile.county}:{});}
  const orbState=speech.listening?'listening':speech.speaking?'speaking':busy?'thinking':'idle';
  const hasStarted=!!pendingQuestion||conversation.length>0;
@@ -98,10 +107,12 @@ function Advisor({profile,onProfile,mode,provider,conversation,setConversation,o
  <div className="aw-voice-heading"><span className="aw-voice-eyebrow">YOUR EVERYDAY AIR COMPANION</span><h1>{speech.listening?'我在聽，說說你的出門計畫。':'想走出去，問我就好。'}</h1><p>{speech.interim||'告訴我縣市和想做的活動，不用先填一大份表單。'}</p></div></>}
  <section className="aw-conversation">
   <div className="aw-chat-history" ref={historyRef} role="region" aria-label="聊天紀錄" tabIndex={0}>
-   {conversation.map((entry,index)=><div className="aw-last-answer aw-chat-turn" key={index}>
+   {conversation.map((entry,index)=><div className="aw-last-answer aw-chat-turn" key={index} ref={index===conversation.length-1?latestTurnRef:undefined}>
     <div className="aw-user-question"><span>你</span><p>{entry.question}</p></div>
+    <div className="aw-ai-message">
     <div className="aw-answer-toolbar"><span>{entry.result.status==='clarification'?'待補充問題':<>本次條件{entry.result.profile.county?' '+entry.result.profile.county:''}{' · '+activityLabel(entry.result.profile)}{entry.result.profile.time?' · '+entry.result.profile.time:''}{entry.result.profile.group?' · '+entry.result.profile.group:''}</>}</span>{index===conversation.length-1&&<button disabled={!speech.canSpeak} onClick={()=>speech.speaking?speech.stopSpeaking():speech.speak(entry.result.reply)}><Glyph name={speech.speaking?'stop':'speaker'} size={16}/>{speech.speaking?'停止朗讀':'朗讀回答'}</button>}</div>
     <div aria-live={index===conversation.length-1?'polite':'off'}><Answer result={entry.result} onGemini={index===conversation.length-1&&!busy?()=>{onProvider('gemini');void submit(entry.question,'gemini');}:undefined}/></div>
+    </div>
    </div>)}
    {busy&&<div className="aw-user-question aw-pending-question"><span>你</span><p>{pendingQuestion}</p></div>}
    <div className="aw-live-status" role="status" aria-live="polite">{busy&&<><span className="tiny-spinner"/>正在查詢測站、核對資料與健康準則…</>}</div>
@@ -111,7 +122,7 @@ function Advisor({profile,onProfile,mode,provider,conversation,setConversation,o
    {!last&&!busy&&<div className="aw-quick-questions">{['我現在適合出去跑步嗎？','我有氣喘，今天適合出門嗎？','明天早上哪個時段比較好？'].map(t=><button key={t} disabled={busy} onClick={()=>submit(t)}>{t}<Glyph name="arrow" size={14}/></button>)}</div>}
    {speech.recognized&&<div className="aw-recognized" role="status"><Glyph name="mic" size={14}/><span>辨識結果：{speech.recognized}</span></div>}{(speech.speechError||error)&&<div className="aw-advisor-error" role="alert"><Glyph name="info" size={17}/><span>{speech.speechError||error}</span></div>}
    <div className="aw-input-surface"><form onSubmit={e=>{e.preventDefault();void submit();}}><label className="visually-hidden" htmlFor="air-question">輸入出門問題</label><input id="air-question" value={question} onChange={e=>setQuestion(e.target.value)} maxLength={4000} placeholder="今天台中適合跑步嗎？" autoComplete="off"/><button type="button" className={'aw-mic '+(speech.listening?'is-listening':'')} onClick={speech.startListening} disabled={busy} aria-label={speech.listening?'停止聆聽':'開始語音提問'} title={speech.canRecognize?'語音提問':'瀏覽器未提供語音辨識；可改用文字'}><Glyph name={speech.listening?'stop':'mic'} size={22}/></button><button className="aw-send" type="submit" aria-label="送出問題" disabled={busy||!question.trim()}><Glyph name="arrow" size={21}/></button></form><div className="aw-input-caption"><span>{speech.listening?<><i className="aw-record-dot"/>正在聆聽繁體中文，點一下麥克風即可停止</>:<><Glyph name="mic" size={12}/>{speech.canRecognize?'點麥克風說話，或直接輸入文字':'此瀏覽器不支援語音辨識，可直接輸入文字'}</>}</span><span>繁體中文 · zh-TW</span></div></div>
-   <p className="aw-speech-privacy">語音辨識由瀏覽器提供，部分實作會將音訊傳送至供應商服務；本專題不保存錄音。</p>
+   <details className="aw-speech-details"><summary>語音辨識與資料說明</summary><p className="aw-speech-privacy">語音辨識由瀏覽器提供，部分實作會將音訊傳送至供應商服務；本專題不保存錄音。</p></details>
    <div className="aw-advisor-bottom"><Glyph name="info" size={13}/><span>{mode==='demo'?'目前是教學模擬情境，不能作為即時出門依據。':'每一個空品數字，都有可追溯的測站依據。'}</span></div>
   </div>
  </section></main>;

@@ -7,6 +7,26 @@ import {readFileSync} from 'node:fs';
 import {unrecognizedMessage,CHAT_INTENT_VERSION} from '../shared/message-intent.mjs';
 import {RunningSlotsPanel} from '../src/RunningSlotsPanel';
 
+test('新回答停在最新一輪的開頭，不跳到長回答底部，後續輸入不打斷閱讀',async()=>{
+ await advisor();const history=screen.getByRole('region',{name:'聊天紀錄'});
+ Object.defineProperty(history,'scrollHeight',{configurable:true,value:3000});
+ const rectangles=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
+  let top=100;
+  if(this.classList.contains('aw-chat-turn'))top=100+Array.from(history.querySelectorAll('.aw-chat-turn')).indexOf(this)*900-history.scrollTop;
+  return {top,bottom:top+600,left:0,right:900,width:900,height:600,x:0,y:top,toJSON:()=>({})} as DOMRect;
+ });
+ try{
+  fireEvent.change(screen.getByLabelText('輸入出門問題'),{target:{value:'今天台中適合跑步嗎？'}});fireEvent.click(screen.getByLabelText('送出問題'));
+  await screen.findByRole('article',{name:'AI 評估結果'});expect(history.scrollTop).toBe(0);
+  fireEvent.change(screen.getByLabelText('輸入出門問題'),{target:{value:'那如果我是氣喘患者呢？'}});fireEvent.click(screen.getByLabelText('送出問題'));
+  await waitFor(()=>expect(screen.getAllByRole('article',{name:'AI 評估結果'})).toHaveLength(2));
+  expect(history.scrollTop).toBe(884);expect(history.scrollTop).not.toBe(history.scrollHeight);
+  const turns=history.querySelectorAll('.aw-chat-turn');expect(turns[1].querySelector('.aw-user-question')).toBeTruthy();
+  expect(turns[1].querySelector('.aw-ai-message article')).toBeTruthy();
+  history.scrollTop=220;fireEvent.change(screen.getByLabelText('輸入出門問題'),{target:{value:'繼續看看'}});expect(history.scrollTop).toBe(220);
+ }finally{rectangles.mockRestore();}
+});
+
 test('首頁不下載地圖；縣市同步顧問、記住選擇，瀏覽器返回與地圖快取正常',async()=>{
  render(<App/>);await screen.findByRole('region',{name:'臺北市天氣總覽'});
  expect(vi.mocked(fetch).mock.calls.filter(([url])=>String(url).endsWith('.geojson'))).toHaveLength(0);
