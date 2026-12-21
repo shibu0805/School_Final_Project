@@ -4,6 +4,18 @@ import {parseIntent,runAgent} from '../server/agent.mjs';
 import {isAirQualityMessage as frontendIntent,findCounty} from '../shared/message-intent.mjs';
 import {isAirQualityMessage as backendIntent} from '../server/message-intent.mjs';
 const previous={activitySource:'explicit',county:'臺中市',activity:'跑步',group:'一般民眾',intensity:'高',duration:30,time:'明天',timeDetail:'早上'};
+
+test('逛街與日常採買的自然問法可查詢，切換活動不沿用跑步條件',async()=>{
+ for(const message of ['今天台中適合逛街嗎','今天適合逛街嗎','那逛街呢','那去逛夜市呢','今天適合買菜嗎','那去逛市集呢']){
+  assert(frontendIntent(message,previous),message);assert(backendIntent(message,previous),message);
+  const parsed=parseIntent(message,previous);assert.equal(parsed.activity,'其他戶外活動',message);assert.equal(parsed.activitySource,'explicit',message);assert.equal(parsed.intensity,undefined,message);
+  const result=await runAgent({message,profile:previous,mode:'demo',provider:'rules'});
+  assert.notEqual(result.status,'clarification',message);assert(!result.actions.some(t=>/跑步|慢跑/.test(t)),message);assert.equal(result.validation.passed,true,message);
+ }
+ const fresh=parseIntent('台中適合逛街嗎',previous);assert.equal(fresh.time,'現在');assert.equal(fresh.timeDetail,undefined);
+ const negated=parseIntent('那不要逛街呢',previous);assert.equal(negated.activitySource,'unspecified');
+ const unknown=await runAgent({message:'今天適合逛街嗎',profile:{},mode:'demo',provider:'rules'});assert.equal(unknown.status,'clarification');assert.match(unknown.reply,/縣市/);
+});
 test('截圖原句「我明天要去宜蘭適合嗎」不被前置檢核擋住',async()=>{
  const message='我明天要去宜蘭適合嗎';
  assert.equal(frontendIntent(message),true);assert.equal(backendIntent(message),true);

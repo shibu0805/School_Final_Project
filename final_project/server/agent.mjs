@@ -2,20 +2,20 @@ import { getStations,get_historical_aqi,get_weather_forecast,find_nearest_statio
 import { get_health_guidelines,analyze_air_quality,assessActivity } from './guidelines.mjs';
 import {summarizeCounties,countyNames,aqiGrade} from '../shared/air-quality.mjs';
 import {generateRecommendations} from './recommendations.mjs';
-import {isAirQualityMessage,isLocationFollowup,findCounty} from './message-intent.mjs';
+import {isAirQualityMessage,isLocationFollowup,isTimeFollowup,findCounty,everydayOutings} from './message-intent.mjs';
 import {getAirForecast,filterWeatherForDate} from './forecast.mjs';
 import {generateGeminiAdvice,defaultGeminiModel} from './gemini-advice.mjs';
-import {asksRunningTime,getDetailedWeather,selectRunningSlots,runningSlotsText,validateRunningSlots} from './running-slots.mjs';
+import {asksActivityTime,getDetailedWeather,selectRunningSlots,runningSlotsText,validateRunningSlots} from './running-slots.mjs';
 export const groups=['一般民眾','兒童','長者','心肺疾病敏感族群','孕婦'];
 export const activities=['散步','慢跑','跑步','騎腳踏車','戶外遊戲','其他戶外活動'];
 export const counties=countyNames;
 function activityMention(text){
  let activity,latest=-1,negated=false;
- for(const candidate of activities)for(const match of text.matchAll(new RegExp(candidate,'g'))){
+ for(const candidate of [...activities,...everydayOutings])for(const match of text.matchAll(new RegExp(candidate,'g'))){
   const before=text.slice(Math.max(0,match.index-18),match.index);
   const negative=/(?:不(?:是|要|想|打算|用)?|沒(?:有)?(?:說過?|提到|提過)?)(?:說過?|提到|提過)?(?:我們|我)?(?:要|去|做|想|打算|是)?(?:去|做)?$/.test(before);
   if(negative){negated=true;continue;}
-  if(match.index>=latest){activity=candidate;latest=match.index;}
+  if(match.index>=latest){activity=activities.includes(candidate)?candidate:'其他戶外活動';latest=match.index;}
  }
  return {activity,negated};
 }
@@ -23,11 +23,15 @@ export function parseIntent(message,context={}){
  const text=message.normalize('NFKC').replaceAll('台','臺');const p={...context};
  const county=findCounty(text);if(county)p.county=county;
  if(/氣喘|心肺|呼吸道/.test(text))p.group='心肺疾病敏感族群';else if(/小孩|兒童|孩子/.test(text))p.group='兒童';else if(/老人|長者|阿公|阿嬤/.test(text))p.group='長者';else if(/孕/.test(text))p.group='孕婦';else if(/一般|健康成人/.test(text))p.group='一般民眾';
- const {activity,negated}=activityMention(text);
+ let {activity,negated}=activityMention(text);
  // 新問題與延續追問分開處理，不能把上一題的未來時段一直留住。
  const restart=/重新(?:問|提問|開始)|新問題|換(?:個|一個)問題/.test(text);
- const followup=!restart&&(isLocationFollowup(text,context)||/^(?:那|如果|假如|若|改成|換成|改為|同樣|一樣|剛剛|剛才)/.test(text.trim())||/呢[？?。!！]*$/.test(text.trim())||/改成|改做|換成|換做|代替|替代|備案/.test(text)||(!county&&!activity&&/氣喘|心肺|兒童|小孩|長者|孕婦|族群/.test(text)));
+ const followup=!restart&&(isLocationFollowup(text,context)||isTimeFollowup(text,context)||/^(?:那|如果|假如|若|改成|換成|改為|同樣|一樣|剛剛|剛才)/.test(text.trim())||/呢[？?。!！]*$/.test(text.trim())||/改成|改做|換成|換做|代替|替代|備案/.test(text)||(!county&&!activity&&/氣喘|心肺|兒童|小孩|長者|孕婦|族群/.test(text)));
  const asksGeneralConditions=/空氣|空品|天氣|溫度|下雨|降雨|口罩/.test(text);
+ if(!activity&&/(?:室內|不(?:想|要|打算)?|沒(?:有)?(?:說|提到)?)(?:去|做)?運動/.test(text))negated=true;
+ // Generic exercise is an explicit outdoor-activity request, without inventing running.
+ const genericExercise=!activity&&!negated&&/運動/.test(text)&&!/(?:室內|不(?:想|要|打算)?|沒(?:有)?(?:說|提到)?)(?:去|做)?運動/.test(text);
+ if(genericExercise&&!(followup&&['explicit','inherited'].includes(context.activitySource)&&activities.includes(context.activity)))activity='其他戶外活動';
  if(activity){
   p.activity=activity;p.activitySource='explicit';
   if(activity!==context.activity||!['explicit','inherited'].includes(context.activitySource)){delete p.intensity;delete p.duration;}
@@ -119,7 +123,7 @@ export async function runAgent(input){
  if(!['低','中','高'].includes(profile.intensity)){profile.intensity=profile.activity==='跑步'?'高':profile.activity==='散步'||profile.activitySource==='unspecified'?'低':'中';assumptions.push('強度暫依活動類型估計，可隨時補充。');}
  if(!Number.isFinite(profile.duration)||profile.duration<=0||profile.duration>480){profile.duration=30;assumptions.push('尚未提供活動時長，暫以短時間活動作參考，非個人安全時限。');}
  if(!['現在','今天','明天'].includes(profile.time))profile.time='現在';
- const runningTime=asksRunningTime(input.message,profile);
+ const runningTime=asksActivityTime(input.message,profile);
  const future=profile.time==='明天'||!!profile.timeDetail;
  const airForecast=future?await tool('get_air_forecast',()=>getAirForecast(profile,mode)):null;
  let stations;

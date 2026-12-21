@@ -1,1 +1,1 @@
-export {isAirQualityMessage,isLocationFollowup,findCounty} from '../shared/message-intent.mjs';
+export {isAirQualityMessage,isLocationFollowup,isTimeFollowup,findCounty,everydayOutings} from '../shared/message-intent.mjs';

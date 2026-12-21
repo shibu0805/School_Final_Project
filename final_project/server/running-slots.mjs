@@ -4,6 +4,7 @@ export const detailedWeatherSource='https://opendata.cwa.gov.tw/dataset/all/F-D0
 const hour=3600000;
 const numeric=(v,min,max)=>v!==null&&v!==undefined&&String(v).trim()!==''&&Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max?Number(v):null;
 export function asksRunningTime(message,profile){return /幾點|什麼時候|何時|時段|時間|早上|下午|晚上|傍晚/.test(message)&&['跑步','慢跑'].includes(profile.activity)&&['explicit','inherited'].includes(profile.activitySource);}
+export function asksActivityTime(message,profile){return asksRunningTime(message,profile)||/幾點|什麼時候|何時|時段|時間|早上|下午|晚上|傍晚/.test(message)&&profile.activity==='其他戶外活動'&&['explicit','inherited'].includes(profile.activitySource);}
 export function parseDetailedWeather(body,county){
  const raw=body.records?.Locations,groups=Array.isArray(raw)?raw:[raw];
  const location=groups.flatMap(g=>g?.Location||[]).find(l=>l.LocationName===county);
@@ -37,12 +38,13 @@ export async function getDetailedWeather(county,mode='live',{env=process.env,fet
  }catch{return empty('error','每三小時天氣預報暫時無法取得，無法可靠比較跑步時段。');}
 }
 export function selectRunningSlots(weather,profile,now=Date.now()){
+ const activityLabel=['跑步','慢跑'].includes(profile.activity)?'跑步':'戶外活動';
  const date=targetDate(profile,now),dayStart=Date.parse(date+'T00:00:00+08:00');
  const detail=profile.timeDetail||'';
  const [from,to]=/早上|上午/.test(detail)?[6,12]:/中午/.test(detail)?[12,14]:/下午/.test(detail)?[12,18]:/傍晚/.test(detail)?[16,19]:/晚上/.test(detail)?[18,21]:[6,21];
- const base={status:'unavailable',scope:'weather_only',date,evaluatedAt:now,source:detailedWeatherSource,candidates:[],best:null,
+ const base={status:'unavailable',scope:'weather_only',activityLabel,date,evaluatedAt:now,source:detailedWeatherSource,candidates:[],best:null,
   method:'依降雨機率較低、氣溫接近舒適範圍排序；僅比較完整資料中氣溫介於 12–28°C、降雨不高於 30%、已知風速不高於 8 m/s 且無雷雨的時段。這是本工具的篩選偏好，並非官方運動安全標準；比較範圍為 06:00–21:00。',
-  limitation:'僅依天氣挑選候選時段，沒有逐時空品預報，也未納入日照、濕度、路線照明與個人體能，不能保證適合跑步；出發前務必確認所在地即時 AQI。'};
+  limitation:`僅依天氣挑選候選時段，沒有逐時空品預報，也未納入日照、濕度、路線照明與個人體能，不能保證適合${activityLabel}；出發前務必確認所在地即時 AQI。`};
  if(weather?.status!=='live')return {...base,message:weather?.message||'未取得每三小時天氣預報，無法推薦候選時段。'};
  const valid=(weather.periods||[]).flatMap(p=>{
   const s=observationTime(p.start),e=observationTime(p.end);
@@ -54,16 +56,16 @@ export function selectRunningSlots(weather,profile,now=Date.now()){
  }).sort((a,b)=>a.score-b.score||observationTime(a.start)-observationTime(b.start));
  const candidates=[];
  for(const p of valid)if(!candidates.some(c=>observationTime(p.start)<observationTime(c.end)&&observationTime(p.end)>observationTime(c.start))){candidates.push(p);if(candidates.length===2)break;}
- return {...base,status:candidates.length?'weather_candidates':'unavailable',candidates,message:candidates.length?'以下是依天氣比較的跑步候選時段。':'指定日期或時段沒有符合篩選條件且資料完整的候選區間；不勉強推薦。'};
+ return {...base,status:candidates.length?'weather_candidates':'unavailable',candidates,message:candidates.length?`以下是依天氣比較的${activityLabel}候選時段。`:'指定日期或時段沒有符合篩選條件且資料完整的候選區間；不勉強推薦。'};
 }
 function clock(time){return new Date(time).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false});}
 export function runningSlotsText(comparison){
  if(!comparison)return '';
  const slots=comparison.candidates.map(p=>`${clock(p.start)}–${clock(p.end)}（${p.min}–${p.max}°C，降雨機率 ${p.pop}%）`).join('、');
- return `${comparison.date} 跑步時段（僅依天氣）：${slots||comparison.message}。${comparison.limitation}`;
+ return `${comparison.date} ${comparison.activityLabel||'跑步'}時段（僅依天氣）：${slots||comparison.message}。${comparison.limitation}`;
 }
 export function validateRunningSlots(comparison,weather,profile){
  if(!comparison||comparison.scope!=='weather_only')return true;
  const expected=selectRunningSlots(weather,profile,comparison.evaluatedAt);
- return comparison.date===expected.date&&comparison.source===expected.source&&JSON.stringify(comparison.candidates)===JSON.stringify(expected.candidates);
+ return comparison.date===expected.date&&comparison.source===expected.source&&comparison.activityLabel===expected.activityLabel&&JSON.stringify(comparison.candidates)===JSON.stringify(expected.candidates);
 }

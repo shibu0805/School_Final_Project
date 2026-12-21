@@ -1,6 +1,12 @@
 import {countyNames} from './air-quality.mjs';
 
-export const CHAT_INTENT_VERSION='2026-11-23.1';
+export const CHAT_INTENT_VERSION='2026-12-21.2';
+export const everydayOutings=['逛街','逛夜市','逛市集','逛市場','買菜','買東西'];
+export function isTimeFollowup(message,context={}){
+ if(typeof message!=='string'||!countyNames.includes(context.county)||!['explicit','inherited'].includes(context.activitySource))return false;
+ const text=message.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'');
+ return /^(?:那|所以|請問)?(?:今天|今日|明天|明日)?(?:幾點|什麼時候|哪個時段|何時)(?:去|出門)?(?:比較適合|最適合|比較好|較好|好|適合|合適)?(?:呢|嗎)?$/.test(text);
+}
 // 縣內城市使用所屬縣的資料；獨立的縣轄市名稱不能只移除縣名後留下「市」。
 const cityAliases={'彰化市':'彰化縣','屏東市':'屏東縣','苗栗市':'苗栗縣','南投市':'南投縣','宜蘭市':'宜蘭縣','花蓮市':'花蓮縣','臺東市':'臺東縣'};
 const placeNames=[...countyNames.map(county=>({name:county,county})),...Object.entries(cityAliases).map(([name,county])=>({name,county})),...countyNames.map(county=>({name:county.slice(0,-1),county}))].sort((a,b)=>b.name.length-a.name.length);
@@ -54,7 +60,7 @@ export function isLocationFollowup(message,context={}){
  if(typeof message!=='string'||!countyNames.includes(context.county))return false;
  const text=message.normalize('NFKC').replaceAll('台','臺').trim();
  // 直接提出具體活動的新問題仍由主解析器判斷是否為延續追問。
- return !/跑步|慢跑|散步|騎腳踏車|戶外遊戲|其他戶外活動/.test(text)&&locationCondition(text);
+ return !everydayOutings.some(activity=>text.includes(activity))&&!/跑步|慢跑|散步|騎腳踏車|戶外遊戲|其他戶外活動/.test(text)&&locationCondition(text);
 }
 
 // 有舊 Profile 不代表本輪一定是空品提問；「那／如果／呢」本身也不是有效意圖。
@@ -66,6 +72,8 @@ export function isAirQualityMessage(message,context={}){
  const topics=/空氣|空品|空污|空汙|污染|霧霾|懸浮微粒|細懸浮|臭氧|二氧化氮|二氧化硫|一氧化碳|測站|口罩|出門|外出|戶外|室內活動|運動|散步|慢跑|跑步|健走|步行|騎(?:腳踏車|自行車|車)|爬山|登山|戶外遊戲|公園玩|天氣|下雨|降雨|溫度|氣喘|心肺|呼吸道|兒童|小孩|孩子|長者|老人|阿公|阿嬤|孕婦|孕期|懷孕|族群|健康成人|一般民眾/;
  const englishTopics=/\b(?:AQI|PM\s*2[.]?5|PM\s*10|O3|NO2|SO2|CO|air\s+quality|pollution|mask|outdoors?|exercise|running|jogging|walking|cycling|asthma|weather|rain)\b/i;
  if(topics.test(text)||englishTopics.test(text))return true;
+ if(everydayOutings.some(activity=>text.includes(activity)))return true;
+ if(isTimeFollowup(text,context))return true;
  if(locationCondition(text))return true;
 
  // 簡短但有效的補充：例如「臺北呢」「那明天下午呢」「改成 15 分鐘」。
