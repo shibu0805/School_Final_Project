@@ -4,7 +4,7 @@
 
 - **🌐 Demo 網站**：https://school-final-project-993o.onrender.com/
 - **💻 GitHub**：https://github.com/shibu0805/School_Final_Project
-- **🎬 Demo 影片（10 分鐘）**：（待補上連結）
+- **🎬 Demo 影片（10 分鐘）**：
 
 > Demo 架在 Render 免費方案，閒置一段時間後第一次開啟要等約 30–60 秒喚醒。
 
